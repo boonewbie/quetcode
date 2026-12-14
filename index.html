@@ -34,6 +34,18 @@
   summary{font-size:14px;color:#94a3b8}
   input[type=password],input[type=text],select{width:100%;margin-top:8px;padding:12px;font-size:16px;border-radius:10px;border:1px solid #334155;background:#0b1220;color:#fff}
   a{color:#60a5fa}
+  #camModal{position:fixed;inset:0;z-index:99;background:#000;display:none;flex-direction:column}
+  #camModal.open{display:flex}
+  .cam-top{display:flex;gap:8px;align-items:center;padding:calc(env(safe-area-inset-top) + 10px) 12px 10px;background:rgba(0,0,0,.75);z-index:2}
+  .cam-top select{flex:1;min-width:0;margin:0;padding:8px 10px;font-size:13px;border-radius:10px;border:1px solid #475569;background:#0f172a;color:#fff}
+  .cam-close{border:0;border-radius:10px;padding:8px 12px;font-size:14px;font-weight:700;background:#334155;color:#fff;flex-shrink:0}
+  .cam-stage{position:relative;flex:1;overflow:hidden;background:#000;display:flex;align-items:center;justify-content:center}
+  #camVideo{width:100%;height:100%;object-fit:cover}
+  .cam-badge{position:absolute;bottom:10px;left:50%;transform:translateX(-50%);background:rgba(15,23,42,.8);color:#cbd5e1;font-size:12px;padding:4px 10px;border-radius:999px;max-width:92%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
+  .cam-bar{display:flex;gap:10px;align-items:center;justify-content:center;padding:14px 16px calc(env(safe-area-inset-bottom) + 18px);background:rgba(0,0,0,.85)}
+  #camSnap{flex:1;max-width:260px;border:0;border-radius:999px;padding:15px 20px;font-size:18px;font-weight:800;color:#fff;background:#22c55e}
+  #camSnap:disabled{opacity:.5}
+  #camSys{border:0;border-radius:12px;padding:12px;font-size:13px;font-weight:600;color:#cbd5e1;background:#1e293b}
 </style>
 </head>
 <body>
@@ -63,6 +75,21 @@
       Key chỉ lưu trong máy của bạn.
     </div>
   </details>
+</div>
+
+<div id="camModal" aria-hidden="true">
+  <div class="cam-top">
+    <select id="camSelect" title="Chọn ống kính camera"></select>
+    <button class="cam-close" id="camClose" type="button">✕ Đóng</button>
+  </div>
+  <div class="cam-stage">
+    <video id="camVideo" autoplay playsinline muted></video>
+    <div class="cam-badge" id="camBadge">Đang mở camera 1x...</div>
+  </div>
+  <div class="cam-bar">
+    <button id="camSys" type="button">Cam máy</button>
+    <button id="camSnap" type="button" disabled>📸 Chụp &amp; Giải</button>
+  </div>
 </div>
 
 <script>
@@ -114,12 +141,11 @@ function fileToB64(file, max=800){
   });
 }
 
-async function solve(file){
+async function solveImage(b64, url){
   const key=$("#key").value.trim();
   if(!key){ $("#settings").open=true; $("#result").innerHTML='<div class="err">Hãy dán API key Gemini ở phần Cài đặt trước.</div>'; return; }
   $("#result").innerHTML='<div class="spin">⏳ AI đang đọc và suy nghĩ...</div>';
   try{
-    const {b64,url}=await fileToB64(file);
     $("#preview").src=url; $("#preview").style.display="block"; window.scrollTo(0,0);
     const MODELS=["gemini-3.1-flash-lite","gemini-3-flash-preview"];
     const body={
@@ -159,6 +185,18 @@ async function solve(file){
   }
 }
 
+async function solve(file){
+  const key=$("#key").value.trim();
+  if(!key){ $("#settings").open=true; $("#result").innerHTML='<div class="err">Hãy dán API key Gemini ở phần Cài đặt trước.</div>'; return; }
+  $("#result").innerHTML='<div class="spin">⏳ Đang xử lý ảnh...</div>';
+  try{
+    const {b64,url}=await fileToB64(file);
+    await solveImage(b64,url);
+  }catch(e){
+    $("#result").innerHTML='<div class="err">❌ '+String(e.message).replace(/</g,"&lt;")+'</div>';
+  }
+}
+
 function show(d,used){
   const a=+d.answer, s=d.sentences||[];
   let h=`<div class="ans"><div class="big">${a}</div><div class="ko">${esc(s[a-1]||"")}</div><div class="why">${esc(d.reason||"")}</div></div>`;
@@ -167,9 +205,181 @@ function show(d,used){
   $("#result").innerHTML=h;
   window.scrollTo(0,0);
 }
-function esc(x){return String(x).replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));}
+function esc(x){return String(x).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));}
 
-$("#cam").onclick=()=>$("#fileCam").click();
+let camStream=null, camDevices=[];
+
+function stopCamera(){
+  if(camStream){
+    camStream.getTracks().forEach(t=>t.stop());
+    camStream=null;
+  }
+  const v=$("#camVideo");
+  if(v) v.srcObject=null;
+  $("#camModal").classList.remove("open");
+  $("#camModal").setAttribute("aria-hidden","true");
+}
+
+function scoreStandardBackCam(label, idx){
+  const s=String(label||"").trim().toLowerCase();
+  let score=0;
+  if(/^(back camera|camera sau|rear camera|back wide camera|camera sau góc rộng)$/.test(s)) score+=120;
+  if(/\bcamera2\s*0\b|\bcamera\s*0\b/.test(s)) score+=100;
+  if(/(back|rear|environment|sau)/.test(s)) score+=30;
+  if(/(wide|main|chính|standard|1x)/.test(s) && !/(ultra|siêu|dual|kép|triple|ba\b|multi|virtual)/.test(s)) score+=25;
+  if(/(ultra|siêu|0\.5|0\.6)/.test(s)) score-=150;
+  if(/(macro|cận)/.test(s)) score-=150;
+  if(/(dual|triple|kép|ba ống|multi|virtual)/.test(s)) score-=110;
+  if(/(tele|zoom|periscope|[235]x|10x)/.test(s)) score-=90;
+  if(/(depth|tof|bokeh|\bir\b|mono)/.test(s)) score-=120;
+  if(/(front|trước|selfie|facetime|user)/.test(s)) score-=200;
+  const m=s.match(/\bcamera2\s*(\d+)\b/);
+  if(m && +m[1]>=2) score-=40;
+  return score - idx*0.1;
+}
+
+function filterRearCams(allVideoInputs){
+  const rear=allVideoInputs.filter(d=>!/(front|trước|selfie|facetime|user)/i.test(d.label||""));
+  return rear.length?rear:allVideoInputs;
+}
+
+function pickPreferredCam(list){
+  if(!list.length) return null;
+  const savedLabel=localStorage.getItem("camLabel")||"";
+  if(savedLabel){
+    const matched=list.find(d=>d.label===savedLabel);
+    if(matched) return matched;
+  }
+  let best=list[0], bestScore=scoreStandardBackCam(list[0].label,0);
+  for(let i=1;i<list.length;i++){
+    const sc=scoreStandardBackCam(list[i].label,i);
+    if(sc>bestScore){ best=list[i]; bestScore=sc; }
+  }
+  return best;
+}
+
+async function applySingleLensConstraints(track){
+  try{
+    const caps=track?.getCapabilities?.();
+    if(!caps) return;
+    const adv={};
+    if(caps.zoom && typeof caps.zoom.min==="number" && typeof caps.zoom.max==="number" && 1>=caps.zoom.min && 1<=caps.zoom.max){
+      adv.zoom=1;
+    }
+    if(Array.isArray(caps.focusMode) && caps.focusMode.includes("continuous")){
+      adv.focusMode="continuous";
+    }
+    if(Object.keys(adv).length){
+      await track.applyConstraints({advanced:[adv]});
+    }
+  }catch(_){}
+}
+
+async function attachStream(stream){
+  camStream=stream;
+  const v=$("#camVideo");
+  v.setAttribute("playsinline","");
+  v.srcObject=stream;
+  await v.play();
+  const track=stream.getVideoTracks()[0];
+  await applySingleLensConstraints(track);
+  $("#camBadge").textContent="🔒 "+(track?.label||"Camera thường 1x");
+  $("#camSnap").disabled=false;
+}
+
+async function startCameraById(deviceId){
+  if(camStream){
+    camStream.getTracks().forEach(t=>t.stop());
+    camStream=null;
+  }
+  const video=deviceId
+    ? {deviceId:{exact:deviceId},width:{ideal:1920},height:{ideal:1080}}
+    : {facingMode:{ideal:"environment"},width:{ideal:1920},height:{ideal:1080}};
+  const stream=await navigator.mediaDevices.getUserMedia({video,audio:false});
+  await attachStream(stream);
+}
+
+async function openCamera(){
+  if(!navigator.mediaDevices?.getUserMedia){
+    $("#fileCam").click();
+    return;
+  }
+  $("#camModal").classList.add("open");
+  $("#camModal").setAttribute("aria-hidden","false");
+  $("#camSnap").disabled=true;
+  $("#camBadge").textContent="Đang mở camera thường 1x...";
+  let probe=null;
+  try{
+    let all=await navigator.mediaDevices.enumerateDevices();
+    let videoInputs=all.filter(d=>d.kind==="videoinput");
+    if(!videoInputs.some(d=>d.label)){
+      probe=await navigator.mediaDevices.getUserMedia({
+        video:{facingMode:{ideal:"environment"},width:{ideal:1920},height:{ideal:1080}},
+        audio:false
+      });
+      all=await navigator.mediaDevices.enumerateDevices();
+      videoInputs=all.filter(d=>d.kind==="videoinput");
+    }
+    camDevices=filterRearCams(videoInputs);
+    const chosen=pickPreferredCam(camDevices);
+    const sel=$("#camSelect");
+    sel.innerHTML=camDevices.map((d,i)=>`<option value="${esc(d.deviceId)}">${esc(d.label||("Camera "+(i+1)))}</option>`).join("");
+    if(chosen?.deviceId) sel.value=chosen.deviceId;
+    if(probe){
+      const probeId=probe.getVideoTracks()[0]?.getSettings?.().deviceId;
+      if(!chosen?.deviceId || probeId===chosen.deviceId){
+        await attachStream(probe);
+      }else{
+        probe.getTracks().forEach(t=>t.stop());
+        probe=null;
+        await startCameraById(chosen.deviceId);
+      }
+    }else{
+      await startCameraById(chosen?.deviceId);
+    }
+  }catch(e){
+    if(probe) probe.getTracks().forEach(t=>t.stop());
+    stopCamera();
+    if(e?.name==="NotAllowedError" || e?.name==="PermissionDeniedError"){
+      $("#result").innerHTML='<div class="err">❌ Trình duyệt chưa có quyền dùng camera. Hãy cấp quyền camera cho trang web rồi thử lại.</div>';
+    }else{
+      $("#fileCam").click();
+    }
+  }
+}
+
+$("#cam").onclick=()=>openCamera();
+$("#camClose").onclick=()=>stopCamera();
+$("#camSys").onclick=()=>{ stopCamera(); $("#fileCam").click(); };
+$("#camSelect").onchange=async(e)=>{
+  const id=e.target.value;
+  const dev=camDevices.find(d=>d.deviceId===id);
+  if(dev?.label) localStorage.setItem("camLabel",dev.label);
+  $("#camSnap").disabled=true;
+  $("#camBadge").textContent="Đang chuyển ống kính...";
+  try{
+    await startCameraById(id);
+  }catch(err){
+    $("#camBadge").textContent="❌ Lỗi đổi camera: "+(err?.message||"không rõ");
+    $("#camSnap").disabled=false;
+  }
+};
+$("#camSnap").onclick=async()=>{
+  const v=$("#camVideo");
+  if(!v.videoWidth || !v.videoHeight) return;
+  const max=800;
+  const k=Math.min(1, max/Math.max(v.videoWidth,v.videoHeight));
+  const c=document.createElement("canvas");
+  c.width=Math.round(v.videoWidth*k);
+  c.height=Math.round(v.videoHeight*k);
+  c.getContext("2d").drawImage(v,0,0,c.width,c.height);
+  const dataUrl=c.toDataURL("image/jpeg",0.85);
+  const b64=dataUrl.split(",")[1];
+  stopCamera();
+  await solveImage(b64,dataUrl);
+};
+document.addEventListener("visibilitychange",()=>{ if(document.hidden && camStream) stopCamera(); });
+
 $("#album").onclick=()=>$("#fileAlbum").click();
 ["#fileCam","#fileAlbum"].forEach(id=>{$(id).onchange=e=>{const f=e.target.files[0]; if(f) solve(f); e.target.value="";};});
 </script>
