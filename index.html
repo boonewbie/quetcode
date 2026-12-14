@@ -36,8 +36,7 @@
   a{color:#60a5fa}
   #camModal{position:fixed;inset:0;z-index:99;background:#000;display:none;flex-direction:column}
   #camModal.open{display:flex}
-  .cam-top{display:flex;gap:8px;align-items:center;padding:calc(env(safe-area-inset-top) + 10px) 12px 10px;background:rgba(0,0,0,.75);z-index:2}
-  .cam-top select{flex:1;min-width:0;margin:0;padding:8px 10px;font-size:13px;border-radius:10px;border:1px solid #475569;background:#0f172a;color:#fff}
+  .cam-top{display:flex;gap:8px;align-items:center;justify-content:flex-end;padding:calc(env(safe-area-inset-top) + 10px) 12px 10px;background:rgba(0,0,0,.75);z-index:2}
   .cam-close{border:0;border-radius:10px;padding:8px 12px;font-size:14px;font-weight:700;background:#334155;color:#fff;flex-shrink:0}
   .cam-stage{position:relative;flex:1;overflow:hidden;background:#000;display:flex;align-items:center;justify-content:center}
   #camVideo{width:100%;height:100%;object-fit:cover}
@@ -45,7 +44,6 @@
   .cam-bar{display:flex;gap:10px;align-items:center;justify-content:center;padding:14px 16px calc(env(safe-area-inset-bottom) + 18px);background:rgba(0,0,0,.85)}
   #camSnap{flex:1;max-width:260px;border:0;border-radius:999px;padding:15px 20px;font-size:18px;font-weight:800;color:#fff;background:#22c55e}
   #camSnap:disabled{opacity:.5}
-  #camSys{border:0;border-radius:12px;padding:12px;font-size:13px;font-weight:600;color:#cbd5e1;background:#1e293b}
 </style>
 </head>
 <body>
@@ -79,7 +77,6 @@
 
 <div id="camModal" aria-hidden="true">
   <div class="cam-top">
-    <select id="camSelect" title="Chọn ống kính camera"></select>
     <button class="cam-close" id="camClose" type="button">✕ Đóng</button>
   </div>
   <div class="cam-stage">
@@ -87,7 +84,6 @@
     <div class="cam-badge" id="camBadge">Đang mở camera 1x...</div>
   </div>
   <div class="cam-bar">
-    <button id="camSys" type="button">Cam máy</button>
     <button id="camSnap" type="button" disabled>📸 Chụp &amp; Giải</button>
   </div>
 </div>
@@ -207,7 +203,7 @@ function show(d,used){
 }
 function esc(x){return String(x).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));}
 
-let camStream=null, camDevices=[];
+let camStream=null;
 
 function stopCamera(){
   if(camStream){
@@ -245,11 +241,6 @@ function filterRearCams(allVideoInputs){
 
 function pickPreferredCam(list){
   if(!list.length) return null;
-  const savedLabel=localStorage.getItem("camLabel")||"";
-  if(savedLabel){
-    const matched=list.find(d=>d.label===savedLabel);
-    if(matched) return matched;
-  }
   let best=list[0], bestScore=scoreStandardBackCam(list[0].label,0);
   for(let i=1;i<list.length;i++){
     const sc=scoreStandardBackCam(list[i].label,i);
@@ -320,11 +311,7 @@ async function openCamera(){
       all=await navigator.mediaDevices.enumerateDevices();
       videoInputs=all.filter(d=>d.kind==="videoinput");
     }
-    camDevices=filterRearCams(videoInputs);
-    const chosen=pickPreferredCam(camDevices);
-    const sel=$("#camSelect");
-    sel.innerHTML=camDevices.map((d,i)=>`<option value="${esc(d.deviceId)}">${esc(d.label||("Camera "+(i+1)))}</option>`).join("");
-    if(chosen?.deviceId) sel.value=chosen.deviceId;
+    const chosen=pickPreferredCam(filterRearCams(videoInputs));
     if(probe){
       const probeId=probe.getVideoTracks()[0]?.getSettings?.().deviceId;
       if(!chosen?.deviceId || probeId===chosen.deviceId){
@@ -350,20 +337,6 @@ async function openCamera(){
 
 $("#cam").onclick=()=>openCamera();
 $("#camClose").onclick=()=>stopCamera();
-$("#camSys").onclick=()=>{ stopCamera(); $("#fileCam").click(); };
-$("#camSelect").onchange=async(e)=>{
-  const id=e.target.value;
-  const dev=camDevices.find(d=>d.deviceId===id);
-  if(dev?.label) localStorage.setItem("camLabel",dev.label);
-  $("#camSnap").disabled=true;
-  $("#camBadge").textContent="Đang chuyển ống kính...";
-  try{
-    await startCameraById(id);
-  }catch(err){
-    $("#camBadge").textContent="❌ Lỗi đổi camera: "+(err?.message||"không rõ");
-    $("#camSnap").disabled=false;
-  }
-};
 $("#camSnap").onclick=async()=>{
   const v=$("#camVideo");
   if(!v.videoWidth || !v.videoHeight) return;
