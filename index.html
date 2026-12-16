@@ -43,8 +43,8 @@
   <h1>🤖 Giải câu tiếng Hàn</h1>
 
   <div class="two">
-    <button class="btn" id="cam">📷 Chụp ảnh</button>
-    <button class="btn alt" id="album">🖼️ Chọn từ album</button>
+    <label class="btn" for="fileCam">📷 Chụp ảnh</label>
+    <label class="btn alt" for="fileAlbum">🖼️ Chọn từ album</label>
   </div>
   <input id="fileCam" type="file" accept="image/*" capture="environment" hidden>
   <input id="fileAlbum" type="file" accept="image/*" hidden>
@@ -192,8 +192,8 @@ function show(d,info){
 }
 function esc(x){return String(x).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));}
 
-$("#cam").onclick=()=>$("#fileCam").click();
-$("#album").onclick=()=>$("#fileAlbum").click();
+
+
 ["#fileCam","#fileAlbum"].forEach(id=>{$(id).onchange=e=>{const f=e.target.files[0]; if(f) solve(f); e.target.value="";};});
 </script>
 </body>
