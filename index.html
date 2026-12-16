@@ -17,14 +17,15 @@
   .two{display:flex;gap:8px}
   .two .btn{flex:1;padding:14px 6px;font-size:16px}
   .btn.alt{background:#7c3aed}
-  .btn.g{background:#334155;font-size:14px;padding:10px;margin-top:8px;font-weight:500}
-  .btn:disabled{opacity:.5}
   #preview{max-height:90px;max-width:100%;border-radius:10px;margin-top:8px;display:none;opacity:.8}
   #result{margin-top:10px}
   .ans{background:#14532d;border:2px solid #22c55e;border-radius:14px;padding:10px 12px;text-align:center}
+  .ans.warn{background:#713f12;border-color:#facc15}
   .ans .big{font-size:38px;font-weight:800;color:#4ade80;line-height:1}
+  .ans.warn .big{color:#fde047}
   .ans .ko{font-size:19px;margin-top:4px;color:#fff}
   .ans .why{font-size:13px;color:#bbf7d0;margin-top:8px}
+  .ans.warn .why{color:#fef08a}
   .opt{display:flex;gap:10px;align-items:center;padding:7px 10px;margin-top:4px;border-radius:10px;background:#1e293b;font-size:15px}
   .opt.best{background:#14532d;outline:2px solid #22c55e}
   .opt b{width:22px;color:#94a3b8}
@@ -34,16 +35,7 @@
   summary{font-size:14px;color:#94a3b8}
   input[type=password],input[type=text],select{width:100%;margin-top:8px;padding:12px;font-size:16px;border-radius:10px;border:1px solid #334155;background:#0b1220;color:#fff}
   a{color:#60a5fa}
-  #camModal{position:fixed;inset:0;z-index:99;background:#000;display:none;flex-direction:column}
-  #camModal.open{display:flex}
-  .cam-top{display:flex;gap:8px;align-items:center;justify-content:flex-end;padding:calc(env(safe-area-inset-top) + 10px) 12px 10px;background:rgba(0,0,0,.75);z-index:2}
-  .cam-close{border:0;border-radius:10px;padding:8px 12px;font-size:14px;font-weight:700;background:#334155;color:#fff;flex-shrink:0}
-  .cam-stage{position:relative;flex:1;overflow:hidden;background:#000;display:flex;align-items:center;justify-content:center}
-  #camVideo{width:100%;height:100%;object-fit:cover}
-  .cam-badge{position:absolute;bottom:10px;left:50%;transform:translateX(-50%);background:rgba(15,23,42,.8);color:#cbd5e1;font-size:12px;padding:4px 10px;border-radius:999px;max-width:92%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;pointer-events:none}
-  .cam-bar{display:flex;gap:10px;align-items:center;justify-content:center;padding:14px 16px calc(env(safe-area-inset-bottom) + 18px);background:rgba(0,0,0,.85)}
-  #camSnap{flex:1;max-width:260px;border:0;border-radius:999px;padding:15px 20px;font-size:18px;font-weight:800;color:#fff;background:#22c55e}
-  #camSnap:disabled{opacity:.5}
+  .meta{text-align:center;color:#64748b;font-size:12px;margin-top:8px}
 </style>
 </head>
 <body>
@@ -63,10 +55,9 @@
   <details id="settings">
     <summary>⚙️ Cài đặt (API key Gemini)</summary>
     <input id="key" type="password" placeholder="Dán API key Gemini vào đây" autocomplete="off">
-    <select id="model">
-      <option value="gemini-flash-latest">gemini-flash-latest (nhanh)</option>
-      <option value="gemini-pro-latest">gemini-pro-latest (chính xác hơn)</option>
-      <option value="gemini-3.1-pro-preview">gemini-3.1-pro-preview</option>
+    <select id="mode">
+      <option value="accurate">Chính xác (nhiều model bỏ phiếu, chậm hơn)</option>
+      <option value="fast">Nhanh (1 model)</option>
     </select>
     <div style="font-size:13px;margin-top:8px;color:#94a3b8">
       Lấy key miễn phí tại <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>.
@@ -75,54 +66,41 @@
   </details>
 </div>
 
-<div id="camModal" aria-hidden="true">
-  <div class="cam-top">
-    <button class="cam-close" id="camClose" type="button">✕ Đóng</button>
-  </div>
-  <div class="cam-stage">
-    <video id="camVideo" autoplay playsinline muted></video>
-    <div class="cam-badge" id="camBadge">Đang mở camera 1x...</div>
-  </div>
-  <div class="cam-bar">
-    <button id="camSnap" type="button" disabled>📸 Chụp &amp; Giải</button>
-  </div>
-</div>
-
 <script>
 const $ = (s)=>document.querySelector(s);
-// Key lấy từ link dạng  https://trang-cua-ban/#k=API_KEY  (chỉ cần mở link này 1 lần, key được lưu trong máy)
+// Mở 1 lần link dạng https://trang-cua-ban/#k=API_KEY để lưu key vào máy
 const hashKey = new URLSearchParams(location.hash.slice(1)).get("k");
-if (hashKey) localStorage.setItem("gk", hashKey.trim());
+if (hashKey) { localStorage.setItem("gk", hashKey.trim()); history.replaceState(null,"",location.pathname); }
 $("#key").value = localStorage.getItem("gk") || "";
-$("#model").value = localStorage.getItem("gm")||"gemini-flash-latest";
+$("#mode").value = localStorage.getItem("gmode") || "accurate";
+$("#key").onchange = ()=>localStorage.setItem("gk",$("#key").value.trim());
+$("#mode").onchange = ()=>localStorage.setItem("gmode",$("#mode").value);
 
-// Tự lấy danh sách model còn dùng được theo API key của bạn
-async function loadModels(){
-  const key=$("#key").value.trim(); if(!key) return;
+// Model mạnh trước. Lấy danh sách thật theo key để tránh gọi model không tồn tại.
+const PREFERRED = ["gemini-pro-latest","gemini-3.1-pro-preview","gemini-flash-latest","gemini-3-flash-preview"];
+let modelCache=null;
+async function availableModels(key){
+  if(modelCache) return modelCache;
   try{
     const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models?pageSize=200&key=${encodeURIComponent(key)}`);
-    const j=await r.json(); if(!r.ok) return;
-    const names=(j.models||[])
-      .filter(m=>(m.supportedGenerationMethods||[]).includes("generateContent"))
-      .map(m=>m.name.replace("models/",""))
-      .filter(n=>/^gemini/.test(n) && !/(tts|image|embed|live|audio|robotics|computer|thinking-exp|exp)/.test(n));
-    if(!names.length) return;
-    names.sort((a,b)=>(/latest/.test(b)-/latest/.test(a))||b.localeCompare(a));
-    const saved=localStorage.getItem("gm");
-    $("#model").innerHTML=names.map(n=>`<option value="${n}">${n}</option>`).join("");
-    $("#model").value = names.includes(saved)?saved:(names.find(n=>n==="gemini-flash-latest")||names[0]);
-    localStorage.setItem("gm",$("#model").value);
+    const j=await r.json(); if(!r.ok) throw 0;
+    const set=new Set((j.models||[]).filter(m=>(m.supportedGenerationMethods||[]).includes("generateContent")).map(m=>m.name.replace("models/","")));
+    const list=PREFERRED.filter(m=>set.has(m));
+    if(list.length) return modelCache=list;
   }catch(_){}
+  return modelCache=["gemini-pro-latest","gemini-flash-latest"];
 }
-$("#key").onchange = ()=>{localStorage.setItem("gk",$("#key").value.trim()); loadModels();};
-loadModels();
-$("#model").onchange = ()=>localStorage.setItem("gm",$("#model").value);
 
+const PROMPT = `Đây là ảnh chụp (có thể bị nghiêng, lóa, mờ) màn hình game câu đố tiếng Hàn "올바른 문장을 선택해 주세요" (chọn câu đúng). Có đúng 5 lựa chọn xếp dọc. Chỉ 1 câu là câu tiếng Hàn tự nhiên, đúng ngữ pháp, có nghĩa rõ ràng (trợ từ, đuôi câu, trật tự từ đều hợp lý). 4 câu còn lại là các từ bị xáo trộn/ghép bừa, sai trợ từ/đuôi câu hoặc vô nghĩa. Ô tối/hình bàn tay chỉ là con trỏ game, KHÔNG phải gợi ý. Bỏ qua tiêu đề và số đếm ngược.
 
-const PROMPT = `Ảnh chụp câu đố tiếng Hàn chọn câu đúng, có 5 lựa chọn. Chỉ 1 câu là câu tiếng Hàn tự nhiên, đúng ngữ pháp; 4 câu còn lại là từ bị xáo trộn/vô nghĩa. Ô tối chỉ là con trỏ game, không phải gợi ý. Đọc 5 câu từ trên xuống (bỏ tiêu đề và số đếm).
-JSON: {"sentences":["..","..","..","..",".."],"answer":<1-5>}`;
+Làm theo 3 bước:
+1. Chép lại CHÍNH XÁC từng ký tự Hangul của 5 câu từ trên xuống dưới (câu 1 là hàng trên cùng). Không tự sửa cho "đúng", phải chép đúng như ảnh.
+2. Với mỗi câu, phân tích ngắn gọn (bằng tiếng Việt) vì sao nó tự nhiên hay vô nghĩa/sai ngữ pháp.
+3. Chọn câu duy nhất tự nhiên và đúng ngữ pháp nhất.
 
-function fileToB64(file, max=800){
+Trả về JSON: {"sentences":["..","..","..","..",".."],"analysis":["..","..","..","..",".."],"answer":<1-5>,"reason":"lý do ngắn bằng tiếng Việt","confidence":<0-1>}`;
+
+function fileToB64(file, max=1600){
   return new Promise((res,rej)=>{
     const u=URL.createObjectURL(file), im=new Image();
     im.onload=()=>{
@@ -130,229 +108,91 @@ function fileToB64(file, max=800){
       const c=document.createElement("canvas");
       c.width=Math.round(im.width*k); c.height=Math.round(im.height*k);
       c.getContext("2d").drawImage(im,0,0,c.width,c.height);
-      res({b64:c.toDataURL("image/jpeg",0.8).split(",")[1], url:u});
+      res({b64:c.toDataURL("image/jpeg",0.9).split(",")[1], url:u});
     };
     im.onerror=()=>rej(new Error("Không đọc được ảnh"));
     im.src=u;
   });
 }
 
-async function solveImage(b64, url){
-  const key=$("#key").value.trim();
-  if(!key){ $("#settings").open=true; $("#result").innerHTML='<div class="err">Hãy dán API key Gemini ở phần Cài đặt trước.</div>'; return; }
-  $("#result").innerHTML='<div class="spin">⏳ AI đang đọc và suy nghĩ...</div>';
+async function ask(model,key,body,ms,outer){
+  const ac=new AbortController();
+  const timer=setTimeout(()=>ac.abort(),ms);
+  outer.push(ac);
   try{
-    $("#preview").src=url; $("#preview").style.display="block"; window.scrollTo(0,0);
-    const MODELS=["gemini-3.1-flash-lite","gemini-3-flash-preview"];
-    const body={
-      contents:[{parts:[{text:PROMPT},{inline_data:{mime_type:"image/jpeg",data:b64}}]}],
-      generationConfig:{temperature:0,responseMimeType:"application/json"}
-    };
-    const t0=performance.now();
-    // Đua nhiều model cùng lúc, lấy kết quả hợp lệ đến trước
-    const race=(timeoutMs)=>new Promise((resolve)=>{
-      const acs=[]; let pending=MODELS.length, done=false, lastErr="";
-      const finish=(v)=>{ if(done) return; done=true; acs.forEach(a=>a.abort()); resolve(v); };
-      setTimeout(()=>finish({err:lastErr||"Quá thời gian chờ"}),timeoutMs);
-      MODELS.forEach(async(model)=>{
-        const ac=new AbortController(); acs.push(ac);
-        try{
-          const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`,
-            {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),signal:ac.signal});
-          const j=await r.json();
-          if(!r.ok) throw new Error(j.error?.message||("HTTP "+r.status));
-          let t=(j.candidates?.[0]?.content?.parts||[]).filter(p=>!p.thought).map(p=>p.text||"").join("");
-          t=t.replace(/^\s*```json|```\s*$/g,"").trim();
-          const d=JSON.parse(t);
-          if(!(d.answer>=1&&d.answer<=5)) throw new Error("Phản hồi không hợp lệ");
-          finish({d,model});
-        }catch(e){
-          if(e.name!=="AbortError") lastErr=e.message;
-          if(--pending===0) finish({err:lastErr||"Lỗi không xác định"});
-        }
-      });
-    });
-    let res=await race(15000);
-    if(!res.d){ $("#result").innerHTML='<div class="spin">⏳ Đang thử lại...</div>'; res=await race(25000); }
-    if(!res.d) throw new Error(res.err);
-    show(res.d,res.model+" · "+((performance.now()-t0)/1000).toFixed(1)+"s");
+    const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(key)}`,
+      {method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body),signal:ac.signal});
+    const j=await r.json();
+    if(!r.ok) throw new Error(model+": "+(j.error?.message||("HTTP "+r.status)));
+    let t=(j.candidates?.[0]?.content?.parts||[]).filter(p=>!p.thought).map(p=>p.text||"").join("");
+    t=t.replace(/^\s*```(?:json)?|```\s*$/g,"").trim();
+    const d=JSON.parse(t);
+    const a=Number(d.answer);
+    if(!(Number.isInteger(a)&&a>=1&&a<=5)||!Array.isArray(d.sentences)||d.sentences.length!==5) throw new Error(model+": phản hồi không hợp lệ");
+    d.answer=a;
+    return {d,model};
   }catch(e){
-    $("#result").innerHTML='<div class="err">❌ '+String(e.message).replace(/</g,"&lt;")+'</div>';
-  }
+    throw new Error(e.name==="AbortError"?model+": quá thời gian chờ":e.message);
+  }finally{clearTimeout(timer);}
 }
 
 async function solve(file){
   const key=$("#key").value.trim();
   if(!key){ $("#settings").open=true; $("#result").innerHTML='<div class="err">Hãy dán API key Gemini ở phần Cài đặt trước.</div>'; return; }
-  $("#result").innerHTML='<div class="spin">⏳ Đang xử lý ảnh...</div>';
+  $("#result").innerHTML='<div class="spin">⏳ AI đang đọc và suy nghĩ...</div>';
   try{
     const {b64,url}=await fileToB64(file);
-    await solveImage(b64,url);
+    $("#preview").src=url; $("#preview").style.display="block"; window.scrollTo(0,0);
+    const all=await availableModels(key);
+    const fast=$("#mode").value==="fast";
+    const models=fast?all.slice(0,1):all.slice(0,3);
+    const body={
+      contents:[{parts:[{text:PROMPT},{inline_data:{mime_type:"image/jpeg",data:b64}}]}],
+      generationConfig:{temperature:0,responseMimeType:"application/json"}
+    };
+    const t0=performance.now();
+    const aborts=[];
+    const results=[], errors=[];
+    // Chạy song song; dừng sớm khi có 2 model đồng ý cùng đáp án
+    await new Promise((resolve)=>{
+      let pending=models.length, finished=false;
+      const done=()=>{ if(!finished){finished=true; aborts.forEach(a=>a.abort()); resolve();} };
+      models.forEach(m=>{
+        ask(m,key,body,90000,aborts).then(r=>{
+          results.push(r);
+          const cnt={}; results.forEach(x=>cnt[x.d.answer]=(cnt[x.d.answer]||0)+1);
+          if(fast || Object.values(cnt).some(v=>v>=2)) done();
+        }).catch(e=>errors.push(e.message)).finally(()=>{ if(--pending===0) done(); });
+      });
+    });
+    if(!results.length) throw new Error(errors[0]||"Không có kết quả");
+    // Bỏ phiếu; hòa thì ưu tiên model mạnh hơn (thứ tự trong models)
+    const votes={};
+    results.forEach(r=>votes[r.d.answer]=(votes[r.d.answer]||0)+1);
+    const max=Math.max(...Object.values(votes));
+    const top=Object.keys(votes).filter(k=>votes[k]===max).map(Number);
+    const chosen=results.filter(r=>top.includes(r.d.answer)).sort((a,b)=>models.indexOf(a.model)-models.indexOf(b.model))[0];
+    const agree=votes[chosen.d.answer], total=results.length;
+    show(chosen.d,{models:results.map(r=>r.model+"→"+r.d.answer).join(", "),agree,total,fast,secs:((performance.now()-t0)/1000).toFixed(1)});
   }catch(e){
-    $("#result").innerHTML='<div class="err">❌ '+String(e.message).replace(/</g,"&lt;")+'</div>';
+    $("#result").innerHTML='<div class="err">❌ '+esc(e.message)+'</div>';
   }
 }
 
-function show(d,used){
-  const a=+d.answer, s=d.sentences||[];
-  let h=`<div class="ans"><div class="big">${a}</div><div class="ko">${esc(s[a-1]||"")}</div><div class="why">${esc(d.reason||"")}</div></div>`;
+function show(d,info){
+  const a=d.answer, s=d.sentences;
+  const unsure=!info.fast && (info.total<2 || info.agree<2);
+  let h=`<div class="ans ${unsure?"warn":""}"><div class="big">${a}</div><div class="ko">${esc(s[a-1]||"")}</div><div class="why">${esc(d.reason||"")}</div>`;
+  if(unsure) h+=`<div class="why">⚠️ Các model chưa thống nhất — hãy chụp lại ảnh rõ hơn và kiểm tra lại.</div>`;
+  h+=`</div>`;
   h+=s.map((x,i)=>`<div class="opt ${i+1===a?"best":""}"><b>${i+1}</b>${esc(x)}</div>`).join("");
-  h+=`<div style="text-align:center;color:#64748b;font-size:12px;margin-top:8px">model: ${esc(used||"")}</div>`;
+  h+=`<div class="meta">${info.fast?"":`đồng thuận ${info.agree}/${info.total} · `}${esc(info.models)} · ${info.secs}s</div>`;
   $("#result").innerHTML=h;
   window.scrollTo(0,0);
 }
 function esc(x){return String(x).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));}
 
-let camStream=null;
-
-function stopCamera(){
-  if(camStream){
-    camStream.getTracks().forEach(t=>t.stop());
-    camStream=null;
-  }
-  const v=$("#camVideo");
-  if(v) v.srcObject=null;
-  $("#camModal").classList.remove("open");
-  $("#camModal").setAttribute("aria-hidden","true");
-}
-
-function scoreStandardBackCam(label, idx){
-  const s=String(label||"").trim().toLowerCase();
-  let score=0;
-  if(/^(back camera|camera sau|rear camera|back wide camera|camera sau góc rộng)$/.test(s)) score+=120;
-  if(/\bcamera2\s*0\b|\bcamera\s*0\b/.test(s)) score+=100;
-  if(/(back|rear|environment|sau)/.test(s)) score+=30;
-  if(/(wide|main|chính|standard|1x)/.test(s) && !/(ultra|siêu|dual|kép|triple|ba\b|multi|virtual)/.test(s)) score+=25;
-  if(/(ultra|siêu|0\.5|0\.6)/.test(s)) score-=150;
-  if(/(macro|cận)/.test(s)) score-=150;
-  if(/(dual|triple|kép|ba ống|multi|virtual)/.test(s)) score-=110;
-  if(/(tele|zoom|periscope|[235]x|10x)/.test(s)) score-=90;
-  if(/(depth|tof|bokeh|\bir\b|mono)/.test(s)) score-=120;
-  if(/(front|trước|selfie|facetime|user)/.test(s)) score-=200;
-  const m=s.match(/\bcamera2\s*(\d+)\b/);
-  if(m && +m[1]>=2) score-=40;
-  return score - idx*0.1;
-}
-
-function filterRearCams(allVideoInputs){
-  const rear=allVideoInputs.filter(d=>!/(front|trước|selfie|facetime|user)/i.test(d.label||""));
-  return rear.length?rear:allVideoInputs;
-}
-
-function pickPreferredCam(list){
-  if(!list.length) return null;
-  let best=list[0], bestScore=scoreStandardBackCam(list[0].label,0);
-  for(let i=1;i<list.length;i++){
-    const sc=scoreStandardBackCam(list[i].label,i);
-    if(sc>bestScore){ best=list[i]; bestScore=sc; }
-  }
-  return best;
-}
-
-async function applySingleLensConstraints(track){
-  try{
-    const caps=track?.getCapabilities?.();
-    if(!caps) return;
-    const adv={};
-    if(caps.zoom && typeof caps.zoom.min==="number" && typeof caps.zoom.max==="number" && 1>=caps.zoom.min && 1<=caps.zoom.max){
-      adv.zoom=1;
-    }
-    if(Array.isArray(caps.focusMode) && caps.focusMode.includes("continuous")){
-      adv.focusMode="continuous";
-    }
-    if(Object.keys(adv).length){
-      await track.applyConstraints({advanced:[adv]});
-    }
-  }catch(_){}
-}
-
-async function attachStream(stream){
-  camStream=stream;
-  const v=$("#camVideo");
-  v.setAttribute("playsinline","");
-  v.srcObject=stream;
-  await v.play();
-  const track=stream.getVideoTracks()[0];
-  await applySingleLensConstraints(track);
-  $("#camBadge").textContent="🔒 "+(track?.label||"Camera thường 1x");
-  $("#camSnap").disabled=false;
-}
-
-async function startCameraById(deviceId){
-  if(camStream){
-    camStream.getTracks().forEach(t=>t.stop());
-    camStream=null;
-  }
-  const video=deviceId
-    ? {deviceId:{exact:deviceId},width:{ideal:1920},height:{ideal:1080}}
-    : {facingMode:{ideal:"environment"},width:{ideal:1920},height:{ideal:1080}};
-  const stream=await navigator.mediaDevices.getUserMedia({video,audio:false});
-  await attachStream(stream);
-}
-
-async function openCamera(){
-  if(!navigator.mediaDevices?.getUserMedia){
-    $("#fileCam").click();
-    return;
-  }
-  $("#camModal").classList.add("open");
-  $("#camModal").setAttribute("aria-hidden","false");
-  $("#camSnap").disabled=true;
-  $("#camBadge").textContent="Đang mở camera thường 1x...";
-  let probe=null;
-  try{
-    let all=await navigator.mediaDevices.enumerateDevices();
-    let videoInputs=all.filter(d=>d.kind==="videoinput");
-    if(!videoInputs.some(d=>d.label)){
-      probe=await navigator.mediaDevices.getUserMedia({
-        video:{facingMode:{ideal:"environment"},width:{ideal:1920},height:{ideal:1080}},
-        audio:false
-      });
-      all=await navigator.mediaDevices.enumerateDevices();
-      videoInputs=all.filter(d=>d.kind==="videoinput");
-    }
-    const chosen=pickPreferredCam(filterRearCams(videoInputs));
-    if(probe){
-      const probeId=probe.getVideoTracks()[0]?.getSettings?.().deviceId;
-      if(!chosen?.deviceId || probeId===chosen.deviceId){
-        await attachStream(probe);
-      }else{
-        probe.getTracks().forEach(t=>t.stop());
-        probe=null;
-        await startCameraById(chosen.deviceId);
-      }
-    }else{
-      await startCameraById(chosen?.deviceId);
-    }
-  }catch(e){
-    if(probe) probe.getTracks().forEach(t=>t.stop());
-    stopCamera();
-    if(e?.name==="NotAllowedError" || e?.name==="PermissionDeniedError"){
-      $("#result").innerHTML='<div class="err">❌ Trình duyệt chưa có quyền dùng camera. Hãy cấp quyền camera cho trang web rồi thử lại.</div>';
-    }else{
-      $("#fileCam").click();
-    }
-  }
-}
-
-$("#cam").onclick=()=>openCamera();
-$("#camClose").onclick=()=>stopCamera();
-$("#camSnap").onclick=async()=>{
-  const v=$("#camVideo");
-  if(!v.videoWidth || !v.videoHeight) return;
-  const max=800;
-  const k=Math.min(1, max/Math.max(v.videoWidth,v.videoHeight));
-  const c=document.createElement("canvas");
-  c.width=Math.round(v.videoWidth*k);
-  c.height=Math.round(v.videoHeight*k);
-  c.getContext("2d").drawImage(v,0,0,c.width,c.height);
-  const dataUrl=c.toDataURL("image/jpeg",0.85);
-  const b64=dataUrl.split(",")[1];
-  stopCamera();
-  await solveImage(b64,dataUrl);
-};
-document.addEventListener("visibilitychange",()=>{ if(document.hidden && camStream) stopCamera(); });
-
+$("#cam").onclick=()=>$("#fileCam").click();
 $("#album").onclick=()=>$("#fileAlbum").click();
 ["#fileCam","#fileAlbum"].forEach(id=>{$(id).onchange=e=>{const f=e.target.files[0]; if(f) solve(f); e.target.value="";};});
 </script>
