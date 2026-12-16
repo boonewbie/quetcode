@@ -41,8 +41,8 @@
   <h1>🤖 Giải câu tiếng Hàn</h1>
 
   <div class="two">
-    <label class="btn" for="fileCam">📷 Chụp ảnh</label>
-    <label class="btn alt" for="fileAlbum">🖼️ Chọn từ album</label>
+    <button class="btn" id="cam">📷 Chụp ảnh</button>
+    <button class="btn alt" id="album">🖼️ Chọn từ album</button>
   </div>
   <input id="fileCam" type="file" accept="image/*" capture="environment" hidden>
   <input id="fileAlbum" type="file" accept="image/*" hidden>
@@ -96,12 +96,10 @@ loadModels();
 $("#model").onchange = ()=>localStorage.setItem("gm",$("#model").value);
 
 
-const PROMPT = `Ảnh chụp (có thể nghiêng, lóa) câu đố tiếng Hàn chọn câu đúng, có đúng 5 lựa chọn xếp dọc. Chỉ 1 câu là câu tiếng Hàn tự nhiên, đúng ngữ pháp, có nghĩa; 4 câu còn lại là từ bị xáo trộn/ghép bừa, sai trợ từ hoặc vô nghĩa. Ô tối/bàn tay chỉ là con trỏ game, không phải gợi ý. Bỏ qua tiêu đề và số đếm.
-Bước 1: chép CHÍNH XÁC từng ký tự Hangul của 5 câu từ trên xuống, không tự sửa cho đúng.
-Bước 2: chọn câu duy nhất tự nhiên nhất. KHÔNG giải thích.
+const PROMPT = `Ảnh chụp câu đố tiếng Hàn chọn câu đúng, có 5 lựa chọn. Chỉ 1 câu là câu tiếng Hàn tự nhiên, đúng ngữ pháp; 4 câu còn lại là từ bị xáo trộn/vô nghĩa. Ô tối chỉ là con trỏ game, không phải gợi ý. Đọc 5 câu từ trên xuống (bỏ tiêu đề và số đếm).
 JSON: {"sentences":["..","..","..","..",".."],"answer":<1-5>}`;
 
-function fileToB64(file, max=1600){
+function fileToB64(file, max=800){
   return new Promise((res,rej)=>{
     const u=URL.createObjectURL(file), im=new Image();
     im.onload=()=>{
@@ -109,7 +107,7 @@ function fileToB64(file, max=1600){
       const c=document.createElement("canvas");
       c.width=Math.round(im.width*k); c.height=Math.round(im.height*k);
       c.getContext("2d").drawImage(im,0,0,c.width,c.height);
-      res({b64:c.toDataURL("image/jpeg",0.9).split(",")[1], url:u});
+      res({b64:c.toDataURL("image/jpeg",0.8).split(",")[1], url:u});
     };
     im.onerror=()=>rej(new Error("Không đọc được ảnh"));
     im.src=u;
@@ -123,7 +121,7 @@ async function solve(file){
   try{
     const {b64,url}=await fileToB64(file);
     $("#preview").src=url; $("#preview").style.display="block"; window.scrollTo(0,0);
-    const MODELS=[$("#model").value||"gemini-flash-latest"]; // chỉ 1 model = 1 lượt gọi
+    const MODELS=["gemini-3.1-flash-lite","gemini-3-flash-preview"];
     const body={
       contents:[{parts:[{text:PROMPT},{inline_data:{mime_type:"image/jpeg",data:b64}}]}],
       generationConfig:{temperature:0,responseMimeType:"application/json"}
@@ -152,9 +150,8 @@ async function solve(file){
         }
       });
     });
-    // Chỉ thử lại khi LỖI (không tốn thêm khi thành công)
-    let res=await race(40000);
-    if(!res.d){ $("#result").innerHTML='<div class="spin">⏳ Đang thử lại...</div>'; res=await race(40000); }
+    let res=await race(15000);
+    if(!res.d){ $("#result").innerHTML='<div class="spin">⏳ Đang thử lại...</div>'; res=await race(25000); }
     if(!res.d) throw new Error(res.err);
     show(res.d,res.model+" · "+((performance.now()-t0)/1000).toFixed(1)+"s");
   }catch(e){
@@ -164,7 +161,7 @@ async function solve(file){
 
 function show(d,used){
   const a=+d.answer, s=d.sentences||[];
-  let h=`<div class="ans"><div class="big">${a}</div><div class="ko">${esc(s[a-1]||"")}</div></div>`;
+  let h=`<div class="ans"><div class="big">${a}</div><div class="ko">${esc(s[a-1]||"")}</div><div class="why">${esc(d.reason||"")}</div></div>`;
   h+=s.map((x,i)=>`<div class="opt ${i+1===a?"best":""}"><b>${i+1}</b>${esc(x)}</div>`).join("");
   h+=`<div style="text-align:center;color:#64748b;font-size:12px;margin-top:8px">model: ${esc(used||"")}</div>`;
   $("#result").innerHTML=h;
@@ -172,6 +169,8 @@ function show(d,used){
 }
 function esc(x){return String(x).replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));}
 
+$("#cam").onclick=()=>$("#fileCam").click();
+$("#album").onclick=()=>$("#fileAlbum").click();
 ["#fileCam","#fileAlbum"].forEach(id=>{$(id).onchange=e=>{const f=e.target.files[0]; if(f) solve(f); e.target.value="";};});
 </script>
 </body>
